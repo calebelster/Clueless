@@ -18,13 +18,13 @@ const HALLWAYS = [
   { id: "study-hall", row: 1, col: 2 },
   { id: "hall-lounge", row: 1, col: 4 },
   { id: "study-library", row: 2, col: 1 },
-  { id: "hall-billiard", row: 2, col: 3 },
-  { id: "lounge-dining", row: 2, col: 5 },
-  { id: "library-billiard", row: 3, col: 2 },
-  { id: "billiard-dining", row: 3, col: 4 },
+  { id: "hall-billiard_room", row: 2, col: 3 },
+  { id: "lounge-dining_room", row: 2, col: 5 },
+  { id: "library-billiard_room", row: 3, col: 2 },
+  { id: "billiard_room-dining_room", row: 3, col: 4 },
   { id: "library-conservatory", row: 4, col: 1 },
-  { id: "billiard-ballroom", row: 4, col: 3 },
-  { id: "dining-kitchen", row: 4, col: 5 },
+  { id: "billiard_room-ballroom", row: 4, col: 3 },
+  { id: "dining_room-kitchen", row: 4, col: 5 },
   { id: "conservatory-ballroom", row: 5, col: 2 },
   { id: "ballroom-kitchen", row: 5, col: 4 },
 ];
@@ -32,46 +32,41 @@ const HALLWAYS = [
 // adjacent locations + secret passages
 const NEIGHBORS = {
   study: ["study-hall", "study-library", "kitchen"],
-  hall: ["study-hall", "hall-billiard", "hall-lounge"],
-  lounge: ["hall-lounge", "lounge-dining", "conservatory"],
-  library: ["study-library", "library-billiard", "library-conservatory"],
+  hall: ["study-hall", "hall-billiard_room", "hall-lounge"],
+  lounge: ["hall-lounge", "lounge-dining_room", "conservatory"],
+  library: ["study-library", "library-billiard_room", "library-conservatory"],
   "billiard room": [
-    "hall-billiard",
-    "library-billiard",
-    "billiard-dining",
-    "billiard-ballroom",
+    "hall-billiard_room",
+    "library-billiard_room",
+    "billiard_room-dining_room",
+    "billiard_room-ballroom",
   ],
-  "dining room": ["lounge-dining", "billiard-dining", "dining-kitchen"],
+  "dining room": ["lounge-dining_room", "billiard_room-dining_room", "dining_room-kitchen"],
   conservatory: ["library-conservatory", "conservatory-ballroom", "lounge"],
-  ballroom: ["billiard-ballroom", "conservatory-ballroom", "ballroom-kitchen"],
-  kitchen: ["ballroom-kitchen", "dining-kitchen", "study"],
+  ballroom: ["billiard_room-ballroom", "conservatory-ballroom", "ballroom-kitchen"],
+  kitchen: ["ballroom-kitchen", "dining_room-kitchen", "study"],
   "study-hall": ["study", "hall"],
   "hall-lounge": ["hall", "lounge"],
   "study-library": ["study", "library"],
-  "hall-billiard": ["hall", "billiard room"],
-  "lounge-dining": ["lounge", "dining room"],
-  "library-billiard": ["library", "billiard room"],
-  "billiard-dining": ["billiard room", "dining room"],
+  "hall-billiard_room": ["hall", "billiard room"],
+  "lounge-dining_room": ["lounge", "dining room"],
+  "library-billiard_room": ["library", "billiard room"],
+  "billiard_room-dining_room": ["billiard room", "dining room"],
   "library-conservatory": ["library", "conservatory"],
-  "billiard-ballroom": ["billiard room", "ballroom"],
-  "dining-kitchen": ["dining room", "kitchen"],
+  "billiard_room-ballroom": ["billiard room", "ballroom"],
+  "dining_room-kitchen": ["dining room", "kitchen"],
   "conservatory-ballroom": ["conservatory", "ballroom"],
   "ballroom-kitchen": ["ballroom", "kitchen"],
 };
 
-// backend used two hallway id styles, map both to the short ids above
-export function normalizeLocationId(id) {
-  return String(id || "").replaceAll("_room", "");
-}
-
 // one color per suspect
 const TOKEN_COLORS = {
-  "Miss Scarlet": "#b03a2e",
-  "Colonel Mustard": "#b7770d",
-  "Mrs. White": "#616e6c",
-  "Mr. Green": "#1e7e34",
-  "Mrs. Peacock": "#21618c",
-  "Professor Plum": "#6c3483",
+  "miss scarlet": "#b03a2e",
+  "colonel mustard": "#b7770d",
+  "mrs. white": "#616e6c",
+  "mr. green": "#1e7e34",
+  "mrs. peacock": "#21618c",
+  "professor plum": "#6c3483",
 };
 
 function initials(character) {
@@ -84,25 +79,20 @@ function initials(character) {
 }
 
 export function Board({ boardLocations, myCharacter, canAct, highlight, onMove }) {
-  // group tokens by location, remember raw ids so moves echo back exactly
+  // group tokens by location
   const tokensByLocation = {};
-  const rawIds = {};
   for (const [character, location] of Object.entries(boardLocations ?? {})) {
-    const id = normalizeLocationId(location);
-    (tokensByLocation[id] ??= []).push(character);
-    rawIds[id] = location;
+    (tokensByLocation[location] ??= []).push(character);
   }
 
-  const myLocation = myCharacter
-    ? normalizeLocationId(boardLocations?.[myCharacter])
-    : null;
+  const myLocation = myCharacter ? boardLocations?.[myCharacter] : null;
   const legalMoves = highlight && myLocation ? NEIGHBORS[myLocation] ?? [] : [];
 
   function handleTileClick(tile) {
     if (!canAct) {
       return;
     }
-    onMove(rawIds[tile.id] ?? tile.id);
+    onMove(tile.id);
   }
 
   function renderTile(tile, kind) {

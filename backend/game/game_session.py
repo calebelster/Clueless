@@ -74,6 +74,16 @@ logger = logging.getLogger(__name__)
 MIN_PLAYERS = 3
 MAX_PLAYERS = 6
 
+# Turn order from the game rules
+TURN_ORDER = (
+    CharType.MISS_SCARLET,
+    CharType.COLONEL_MUSTARD,
+    CharType.MRS_WHITE,
+    CharType.MR_GREEN,
+    CharType.MRS_PEACOCK,
+    CharType.PROFESSOR_PLUM,
+)
+
 
 class RequestType:
     CREATE_GAME_REQ = "CREATE_GAME_REQ"
@@ -153,7 +163,7 @@ def _players_in_turn_order(players: dict[str, Player]):
     """
     order = []
     # Iterate throught the characters in turn order
-    for char_type in CharType:
+    for char_type in TURN_ORDER:
         for player_id, player in players.items():
             assert player.character is not None
             if player.character.name == char_type:
@@ -558,4 +568,6 @@ def handle_action(player_id, message):
         error_msg = reason or "Action rejected by rule engine"
         return _rejected("ILLEGAL_ACTION", error_msg), None
 
+    # Save game to db
+    db.save_game(game_id, game_state)
     return _saved(game_id, game_state, msg_type, f"{player_id} sent {msg_type}")
