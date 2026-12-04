@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { Board, normalizeLocationId } from "./board";
+import { Board } from "./board";
 import { GameClient } from "./gameClient";
 import {
   AccuseModal,
@@ -138,16 +138,21 @@ export default function App() {
   const gameEnded = status === "ended";
 
   const myPlayer = game?.players?.[playerId] ?? null;
-  const myCharacter = myPlayer?.characterId ?? null;
+  const myCharacter = myPlayer?.character?.name ?? null;
+
+  const boardLocations = {};
+  for (const player of Object.values(game?.players ?? {})) {
+    if (player.character) {
+      boardLocations[player.character.name] = player.character.location.name;
+    }
+  }
   // own hand, hidden until the backend sends it
   const myHand = Array.isArray(myPlayer?.hand) ? myPlayer.hand : null;
 
   const isMyTurn = Boolean(game && game.currentTurnPlayer === playerId);
   const currentPlayer = game?.players?.[game.currentTurnPlayer] ?? null;
 
-  const myLocationId = myCharacter
-    ? normalizeLocationId(game?.boardLocations?.[myCharacter])
-    : null;
+  const myLocationId = myCharacter ? boardLocations[myCharacter] : null;
   const myRoom =
     ROOMS.find((room) => room.toLowerCase() === String(myLocationId ?? "").toLowerCase()) ??
     null;
@@ -430,7 +435,7 @@ export default function App() {
           </section>
 
           <Board
-            boardLocations={game.boardLocations}
+            boardLocations={boardLocations}
             myCharacter={myCharacter}
             canAct={Boolean(myCharacter) && !gameEnded}
             highlight={isMyTurn && !gameEnded}
