@@ -245,6 +245,7 @@ def _saved(game_id, game_state, event_type, description):
     # stub_state = game_state.get("stubState") or {}
     state_message = {
         "type": "GAME_STATE_UPDATE",
+        "_per_player": True,
         "payload": {
             "gameId": game_id,
             "hostId": game_state.host,
@@ -256,6 +257,27 @@ def _saved(game_id, game_state, event_type, description):
             # "boardLocations": stub_state.get("boardLocations") or {}, TODO - What is this supposed to be?
             # "activeStatus": stub_state.get("activeStatus") or {}, TODO - what is active status supposed to be?
             "turnOrder": game_state.turn_order,
+            "currentSuggestion": (
+                game_state.current_suggestion.to_dict()
+                if game_state.suggestion_round and game_state.current_suggestion is not None
+                else None
+            ),
+            "disproveTurnPlayer": (
+                game_state.turn_order[game_state.disprove_turn_index]
+                if game_state.suggestion_round
+                else None
+            ),
+            "lastSuggestion": (
+                game_state.last_suggestion.to_dict()
+                if game_state.last_suggestion is not None
+                else None
+            ),
+            "winnerId": game_state.winner_id,
+            "caseFile": (
+                game_state.case_file.to_dict()
+                if game_state.status == GameStatus.ENDED and game_state.case_file is not None
+                else None
+            ),
         },
     }
     notification = {
@@ -485,6 +507,12 @@ def start_game(game_id, player_id):
     return _saved(game_id, game_state, "GAME_STARTED", f"{game_id} started")
 
 
+def _request_card(card_type: CardType, name) -> Card:
+    if not isinstance(name, str):
+        raise TypeError("Missing or invalid card name")
+    return Card(card_type.value, name.strip().lower())
+
+
 def handle_action(player_id, message):
     """
     Look up the game and player, then forward to the Rules Engine
@@ -524,36 +552,44 @@ def handle_action(player_id, message):
                 reason = Reason.INVALID_LOCATION
         case RequestType.SUGGEST_REQ:
             try:
-                character = Card(CardType.CHARACTER.value, payload.get("suspect"))
-                weapon = Card(CardType.WEAPON.value, payload.get("weapon"))
-                accepted, reason = rules_engine.validate_suggest(
+                character = _request_card(
+                    CardType.CHARACTER, payload.get("character", payload.get("suspect"))
+                )
+                weapon = _request_card(CardType.WEAPON, payload.get("weapon"))
+                accepted, reason = rules_engine.perform_suggest(
                     game_state, player, character, weapon
                 )
-                if accepted:
-                    rules_engine.perform_suggest(game_state, player, character, weapon)
-            except ValueError:
+            except (ValueError, TypeError):
                 accepted = False
                 reason = Reason.INVALID_CARD
         case RequestType.DISPROVE_REQ:
             try:
-                card = generate_card(payload.get("selectedCardId"))
-                accepted, reason = rules_engine.validate_disprove(game_state, player, card)
-                if accepted:
-                    rules_engine.perform_disprove(game_state, player, card)
-            except ValueError:
+                if "card" not in payload and "selectedCardId" not in payload:
+                    raise ValueError("Missing disproval card")
+                selected = payload.get("card", payload.get("selectedCardId"))
+                if isinstance(selected, dict):
+                    card = Card.from_dict(selected)
+                elif isinstance(selected, str):
+                    card = generate_card(selected.strip().lower())
+                elif selected is None:
+                    card = None
+                else:
+                    raise ValueError("Invalid disproval card")
+                accepted, reason = rules_engine.perform_disprove(game_state, player, card)
+            except (ValueError, KeyError, TypeError):
                 accepted = False
                 reason = Reason.INVALID_CARD
         case RequestType.ACCUSE_REQ:
             try:
-                weapon = Card(CardType.WEAPON.value, payload.get("weapon"))
-                room = Card(CardType.ROOM.value, payload.get("room"))
-                character = Card(CardType.CHARACTER.value, payload.get("suspect"))
-                accepted, reason = rules_engine.validate_accuse(
+                weapon = _request_card(CardType.WEAPON, payload.get("weapon"))
+                room = _request_card(CardType.ROOM, payload.get("room"))
+                character = _request_card(
+                    CardType.CHARACTER, payload.get("character", payload.get("suspect"))
+                )
+                accepted, reason = rules_engine.perform_accuse(
                     game_state, player, weapon, room, character
                 )
-                if accepted:
-                    rules_engine.perform_accuse(game_state, player, weapon, room, character)
-            except ValueError:
+            except (ValueError, TypeError):
                 accepted = False
                 reason = Reason.INVALID_CARD
         case RequestType.END_TURN_REQ:

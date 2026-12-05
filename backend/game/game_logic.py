@@ -475,6 +475,8 @@ class Game:
         self.current_turn_index = 0
         self.disprove_turn_index = 0
         self.current_suggestion = None
+        self.last_suggestion = None
+        self.winner_id = None
         self.suggestion_round = False
         self.created_at = datetime.now(UTC)
 
@@ -499,6 +501,12 @@ class Game:
             if data_dict["current_suggestion"] is not None
             else None
         )
+        game.last_suggestion = (
+            Suggestion.from_dict(data_dict["last_suggestion"])
+            if data_dict.get("last_suggestion") is not None
+            else None
+        )
+        game.winner_id = data_dict.get("winner_id")
         game.suggestion_round = data_dict["suggestion_round"]
         game.created_at = data_dict["created_at"]
 
@@ -512,6 +520,7 @@ class Game:
 
     def advance_turn(self) -> Player | None:
         self.current_suggestion = None
+        self.last_suggestion = None
         curr_player = self.get_current_player()
         if curr_player is not None and curr_player.character is not None:
             curr_player.character.moved_by_suggestion = False
@@ -545,11 +554,13 @@ class Game:
 
     def start_suggest_round(self, suggestion: Suggestion):
         self.suggestion_round = True
+        self.last_suggestion = None
         self.current_suggestion = suggestion
         self.disprove_turn_index = (self.current_turn_index + 1) % len(self.players)
 
     def stop_suggest_round(self):
         self.suggestion_round = False
+        self.last_suggestion = self.current_suggestion
         self.current_suggestion = None
         self.disprove_turn_index = 0
 
@@ -573,6 +584,12 @@ class Game:
             else None,
             "suggestion_round": self.suggestion_round,
             "created_at": self.created_at,
+            **({"winner_id": self.winner_id} if self.winner_id is not None else {}),
+            **(
+                {"last_suggestion": self.last_suggestion.to_dict()}
+                if self.last_suggestion is not None
+                else {}
+            ),
         }
 
 

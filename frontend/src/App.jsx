@@ -163,8 +163,10 @@ export default function App() {
     game?.disproveTurnPlayer ?? game?.disproveTurnPlayerId ?? game?.currentTurnPlayer;
   const mustDisprove = Boolean(suggestion && status === "started" && disproveTurn === playerId);
 
+  const canTakeTurn = isMyTurn && !suggestion && !myPlayer?.is_eliminated;
+  const lastSuggestion = game?.lastSuggestion;
   const winner = game?.winnerId
-    ? (game.players?.[game.winnerId]?.displayName ?? null)
+    ? (game.players?.[game.winnerId]?.display_name ?? game.players?.[game.winnerId]?.displayName ?? game.winnerId)
     : null;
   const revealedCaseFile = gameEnded ? caseFileCards(game?.caseFile) : null;
 
@@ -431,7 +433,7 @@ export default function App() {
               ? "Game over"
               : isMyTurn
                 ? "Your turn — move, suggest, accuse, or end turn"
-                : `Waiting for ${currentPlayer?.displayName ?? "another player"}`}
+                : `Waiting for ${currentPlayer?.display_name ?? currentPlayer?.displayName ?? "another player"}`}
           </section>
 
           <Board
@@ -444,17 +446,28 @@ export default function App() {
 
           {!gameEnded && (
             <section className="panel action-panel">
-              <button onClick={() => setModal("suggest")} disabled={!isMyTurn || !myRoom}>
+              <button onClick={() => setModal("suggest")} disabled={!canTakeTurn || !myRoom || myPlayer?.character?.suggested_in_curr_loc}>
                 Suggest
               </button>
 
-              <button onClick={() => setModal("accuse")} disabled={!isMyTurn}>
+              <button onClick={() => setModal("accuse")} disabled={!canTakeTurn}>
                 Accuse
               </button>
 
-              <button onClick={endTurn} disabled={!isMyTurn}>
+              <button onClick={endTurn} disabled={!canTakeTurn}>
                 End Turn
               </button>
+            </section>
+          )}
+
+          {lastSuggestion?.suggester === playerId && (
+            <section className="panel">
+              <h2>Suggestion result</h2>
+              <p>
+                {lastSuggestion.revealed_card
+                  ? `A player showed you: ${cardName(lastSuggestion.revealed_card)}`
+                  : "No player could disprove your suggestion."}
+              </p>
             </section>
           )}
 

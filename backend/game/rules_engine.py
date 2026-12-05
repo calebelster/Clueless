@@ -162,6 +162,8 @@ class RulesEngine:
     ) -> tuple[bool, str]:
         # Generic validation for all actions
         valid, reason = self._validate_generic(game, player)
+        if not valid:
+            return valid, reason
 
         curr_player = game.get_current_player()
 
@@ -209,9 +211,10 @@ class RulesEngine:
                 player_to_move = player_i
                 break
 
-        if player_to_move is not None:
+        if player_to_move is not None and player_to_move is not curr_player:
             assert player_to_move.character is not None
             player_to_move.character.move_to(location, suggest=True)
+        curr_player.character.suggested_in_curr_loc = True
 
         # Turn location into card
         room = Card(CardType.ROOM.value, location.name.value)
@@ -255,7 +258,7 @@ class RulesEngine:
             return False, Reason.PASSING_WITH_VALID_DISPROVE
 
         # If card is not in player's hand
-        if card is not None and not game.current_suggestion.matches(card):
+        if card is not None and card not in matching_cards:
             return False, Reason.INVALID_DISPROVE_CARD
 
         return True, Reason.OK
@@ -269,7 +272,8 @@ class RulesEngine:
         # Perform Disprove
         if card is None:
             # Go on to next person
-            game.advance_suggest_round()
+            if not game.advance_suggest_round():
+                game.stop_suggest_round()
 
             # TODO message / log to database?
         else:
@@ -324,6 +328,7 @@ class RulesEngine:
 
         if game.case_file.accuse(room, weapon, character):
             # A correct accusation finishes the game.
+            game.winner_id = curr_player.player_id
             game.status = GameStatus.ENDED
             return True, Reason.OK
 
@@ -336,6 +341,7 @@ class RulesEngine:
         ]
         if len(remaining_players) <= 1:
             # One survivor wins, or nobody wins if all players are eliminated.
+            game.winner_id = remaining_players[0].player_id if remaining_players else None
             game.status = GameStatus.ENDED
         elif game.advance_turn() is None:
             # Nobody is available to take another turn.
