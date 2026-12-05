@@ -16,9 +16,16 @@ def player_view(state, viewer_uid):
     # Return a copy of state that is safe to send to viewer_uid
     view = copy.deepcopy(state) if state else {}
 
-    if view.get("status") != FINISHED:
+    if str(view.get("status", "")).lower() not in {FINISHED, "ended"}:
         for key in CASE_FILE_KEYS:
             view.pop(key, None)
+
+    for key in ("currentSuggestion", "lastSuggestion", "current_suggestion", "last_suggestion"):
+        suggestion = view.get(key)
+        if isinstance(suggestion, dict) and (
+            viewer_uid is None or suggestion.get("suggester") != viewer_uid
+        ):
+            suggestion.pop("revealed_card", None)
 
     players = view.get("players")
     if isinstance(players, dict):

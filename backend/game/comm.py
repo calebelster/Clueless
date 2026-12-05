@@ -211,6 +211,15 @@ def handle_message(ws, raw: str):
     # moves to envelopes so nothing breaks mid-integration.
     state_message, notification = result
 
+    # Integrated GameSession updates contain private player-specific state.
+    if state_message is not None and state_message.get("_per_player"):
+        state = state_message["payload"]
+        game_id = state["gameId"]
+        broadcast_state(game_id, state)
+        if notification is not None:
+            broadcast_to_game(game_id, notification)
+        return
+
     # Successful game-state changes are broadcast so connected clients
     # demonstrate synchronization during the skeletal increment.
     #
