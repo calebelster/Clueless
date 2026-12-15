@@ -335,6 +335,10 @@ def create_game(host_id, display_name):
     Create a new game session
     """
     game_id = "g-" + uuid.uuid4().hex[:8]
+    # regenerate on the rare collision so a new game never overwrites one that
+    # already exists
+    while db.load_game(game_id) is not None:
+        game_id = "g-" + uuid.uuid4().hex[:8]
 
     host = Player(host_id, display_name)
     game_state = Game(game_id, host)

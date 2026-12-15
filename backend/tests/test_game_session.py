@@ -7,6 +7,7 @@ Run from backend/:
 """
 
 import threading
+import uuid
 
 import pytest
 
@@ -258,6 +259,31 @@ def test_reject_start_without_enough_players():
     assert notification is None
     assert state_message["payload"]["errorCode"] == ERROR_CODE.PLAYER_COUNT
     assert db.load_game(game_id)["status"] == GameStatus.LOBBY.value
+
+
+def test_create_game_regenerates_on_collision(monkeypatch):
+    """
+    When the generated game id already exists, create_game makes a new one
+    instead of overwriting the game that is already stored
+    """
+    ids = [uuid.UUID(hex="aaaaaaaa" + "00" * 12), uuid.UUID(hex="bbbbbbbb" + "00" * 12)]
+    calls = {"n": 0}
+
+    def fake_uuid4():
+        i = calls["n"]
+        calls["n"] += 1
+        return ids[min(i, len(ids) - 1)]
+
+    monkeypatch.setattr(game_session.uuid, "uuid4", fake_uuid4)
+
+    colliding = "g-aaaaaaaa"
+    db.save_game(colliding, {"status": "LOBBY", "marker": "existing"})
+
+    state_message, _ = game_session.create_game("p1", "Host")
+    new_id = state_message["payload"]["gameId"]
+
+    assert new_id == "g-bbbbbbbb"
+    assert db.load_game(colliding)["marker"] == "existing"
 
 
 def test_reject_select_char_after_start():
