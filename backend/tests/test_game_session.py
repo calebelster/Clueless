@@ -27,6 +27,24 @@ def _msg(msg_type, player_id="p1", display_name="HengKuan", **payload):
     }
 
 
+def _started_game():
+    """Create and start a 3-player game; returns the game id"""
+    state_message, _ = game_session.dispatch(_msg("CREATE_GAME_REQ"))
+    game_id = state_message["payload"]["gameId"]
+    game_session.dispatch(_msg("JOIN_GAME_REQ", "p2", "Quinton", gameId=game_id))
+    game_session.dispatch(_msg("JOIN_GAME_REQ", "p3", "Caleb", gameId=game_id))
+    game_session.dispatch(_msg("SELECT_CHAR_REQ", "p1", "Host", characterId="Miss Scarlet"))
+    game_session.dispatch(_msg("SELECT_CHAR_REQ", "p2", "Quinton", characterId="Mrs. White"))
+    game_session.dispatch(
+        _msg("SELECT_CHAR_REQ", "p3", "Caleb", characterId="Colonel Mustard")
+    )
+    state_message, _ = game_session.dispatch(
+        _msg("START_GAME_REQ", "p1", "Host", gameId=game_id)
+    )
+    assert state_message["payload"]["status"] == GameStatus.STARTED.value
+    return game_id
+
+
 def test_full_game(monkeypatch):
     """
     walks theough the entire game
@@ -224,3 +242,21 @@ def test_reject_start_without_enough_players():
     assert notification is None
     assert state_message["payload"]["errorCode"] == ERROR_CODE.PLAYER_COUNT
     assert db.load_game(game_id)["status"] == GameStatus.LOBBY.value
+
+
+def test_reject_select_char_after_start():
+    """
+    Character selection is a lobby action; once the game starts it is rejected
+    and the player keeps their original character
+    """
+    game_id = _started_game()
+
+    state_message, notification = game_session.dispatch(
+        _msg("SELECT_CHAR_REQ", "p1", "Host", characterId="Mr. Green")
+    )
+    assert notification is None
+    assert state_message["type"] == "ACTION_REJECTED"
+    assert state_message["payload"]["errorCode"] == ERROR_CODE.GAME_ALREADY_STARTED
+
+    saved = db.load_game(game_id)
+    assert saved["players"]["p1"]["character"]["name"] == CharType.MISS_SCARLET.value

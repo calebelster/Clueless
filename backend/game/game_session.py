@@ -426,6 +426,13 @@ def select_character(player_id: str, character_id: str | None):
         return _rejected(
             ERROR_CODE.PLAYER_NOT_IN_GAME, f"player {player_id} is not in {game_id}"
         ), None
+
+    # Characters can only be picked while the game is still in the lobby
+    if game_state.status == GameStatus.STARTED:
+        return _rejected(ERROR_CODE.GAME_ALREADY_STARTED, "Game has already started"), None
+    elif game_state.status == GameStatus.ENDED:
+        return _rejected(ERROR_CODE.GAME_ENDED, "Game has ended"), None
+
     # character is not one of the six available suspects
 
     if not isinstance(character_id, str):
