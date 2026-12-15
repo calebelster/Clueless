@@ -45,6 +45,12 @@ function caseFileCards(caseFile) {
   };
 }
 
+// crypto.randomUUID needs a secure context; fall back so plain-HTTP LAN
+// deploys do not throw on every incoming message
+function newId() {
+  return crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 export default function App() {
   const clientRef = useRef(null);
 
@@ -66,7 +72,7 @@ export default function App() {
 
   function addLog(direction, message) {
     const entry = {
-      id: crypto.randomUUID(),
+      id: newId(),
       time: new Date().toLocaleTimeString(),
       direction,
       message,
@@ -76,7 +82,7 @@ export default function App() {
   }
 
   function addToast(text) {
-    const id = crypto.randomUUID();
+    const id = newId();
     setToasts((current) => [...current, { id, text }]);
     // auto dismiss so the board stays readable
     setTimeout(() => {
@@ -108,7 +114,7 @@ export default function App() {
           const text = message.payload?.description ?? message.payload?.eventType;
           if (text) {
             setEvents((current) =>
-              [...current, { id: crypto.randomUUID(), time: new Date().toLocaleTimeString(), text }].slice(-100),
+              [...current, { id: newId(), time: new Date().toLocaleTimeString(), text }].slice(-100),
             );
           }
         }
