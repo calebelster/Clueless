@@ -6,6 +6,8 @@ Run from backend/:
     .venv/bin/pytest tests/test_game_session.py -v
 """
 
+import threading
+
 import pytest
 
 from game import db, game_session
@@ -35,12 +37,8 @@ def _started_game():
     game_session.dispatch(_msg("JOIN_GAME_REQ", "p3", "Caleb", gameId=game_id))
     game_session.dispatch(_msg("SELECT_CHAR_REQ", "p1", "Host", characterId="Miss Scarlet"))
     game_session.dispatch(_msg("SELECT_CHAR_REQ", "p2", "Quinton", characterId="Mrs. White"))
-    game_session.dispatch(
-        _msg("SELECT_CHAR_REQ", "p3", "Caleb", characterId="Colonel Mustard")
-    )
-    state_message, _ = game_session.dispatch(
-        _msg("START_GAME_REQ", "p1", "Host", gameId=game_id)
-    )
+    game_session.dispatch(_msg("SELECT_CHAR_REQ", "p3", "Caleb", characterId="Colonel Mustard"))
+    state_message, _ = game_session.dispatch(_msg("START_GAME_REQ", "p1", "Host", gameId=game_id))
     assert state_message["payload"]["status"] == GameStatus.STARTED.value
     return game_id
 
@@ -260,3 +258,83 @@ def test_reject_select_char_after_start():
 
     saved = db.load_game(game_id)
     assert saved["players"]["p1"]["character"]["name"] == CharType.MISS_SCARLET.value
+
+
+def test_concurrent_joins_all_persist():
+    """
+    Several players joining at once are all kept. The game lock serializes
+    load, mutate and save so no player overwrites another
+    """
+    state_message, _ = game_session.dispatch(_msg("CREATE_GAME_REQ", "h", "Host"))
+    game_id = state_message["payload"]["gameId"]
+
+    n = 5
+    barrier = threading.Barrier(n)
+
+    def joiner(pid):
+        barrier.wait(timeout=5)
+        game_session.join_game(game_id, pid, pid)
+
+    threads = [threading.Thread(target=joiner, args=(f"p{i}",)) for i in range(2, 2 + n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5)
+
+    saved = db.load_game(game_id)
+    assert len(saved["players"]) == n + 1
+
+
+def test_join_during_start_does_not_rollback(monkeypatch):
+    """
+    A join landing while the host starts the game is serialized by the lock.
+    The joiner completes first, so the start is rejected for the missing
+    character instead of rolling a started game back to the lobby
+    """
+    state_message, _ = game_session.dispatch(_msg("CREATE_GAME_REQ", "h", "Host"))
+    game_id = state_message["payload"]["gameId"]
+    for pid, ch in [("a", "Mrs. White"), ("b", "Colonel Mustard")]:
+        game_session.dispatch(_msg("JOIN_GAME_REQ", pid, pid, gameId=game_id))
+        game_session.dispatch(_msg("SELECT_CHAR_REQ", pid, pid, characterId=ch))
+    game_session.dispatch(_msg("SELECT_CHAR_REQ", "h", "Host", characterId="Miss Scarlet"))
+
+    # Block the first save (the joiner's) so it holds the game lock mid-write
+    save_started = threading.Event()
+    resume_save = threading.Event()
+    real_save = db.save_game
+    blocked = {"done": False}
+
+    def slow_save(gid, state):
+        if not blocked["done"]:
+            blocked["done"] = True
+            save_started.set()
+            resume_save.wait(timeout=5)
+        return real_save(gid, state)
+
+    monkeypatch.setattr(db, "save_game", slow_save)
+
+    join_thread = threading.Thread(target=game_session.join_game, args=(game_id, "c", "Caleb"))
+    join_thread.start()
+    assert save_started.wait(timeout=5)
+
+    start_result = {}
+
+    def do_start():
+        start_result["r"] = game_session.start_game(game_id, "h")
+
+    start_thread = threading.Thread(target=do_start)
+    start_thread.start()
+
+    resume_save.set()
+    join_thread.join(timeout=5)
+    start_thread.join(timeout=5)
+
+    # The joiner finished first (4 players, "c" has no character), so the
+    # start is rejected and the game is never left in a rolled-back state
+    start_state, _ = start_result["r"]
+    assert start_state["type"] == "ACTION_REJECTED"
+    assert start_state["payload"]["errorCode"] == ERROR_CODE.MISSING_CHARACTER
+
+    saved = db.load_game(game_id)
+    assert saved["status"] == GameStatus.LOBBY.value
+    assert len(saved["players"]) == 4
