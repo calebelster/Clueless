@@ -3,14 +3,32 @@ import pytest
 from game.game_logic import Board, Character, CharType, HallType, Location, LocationType, RoomType
 
 
-# TODO
 def test_hallway_neighbors():
-    pass
+    board = Board()
+    study_hall = board.get_location(HallType.STUDY_HALL.value)
+    assert {loc.name.value for loc in study_hall.get_neighbors()} == {"study", "hall"}
+
+    hall_lounge = board.get_location(HallType.HALL_LOUNGE.value)
+    assert {loc.name.value for loc in hall_lounge.get_neighbors()} == {"hall", "lounge"}
 
 
-# TODO
 def test_room_neighbors():
-    pass
+    board = Board()
+    # study is a corner room: two hallways plus a secret passage to kitchen
+    study = board.get_location(RoomType.STUDY.value)
+    assert {loc.name.value for loc in study.get_neighbors()} == {
+        "study-hall",
+        "study-library",
+        "kitchen",
+    }
+
+    # hall is not a corner room, so it has no secret passage
+    hall = board.get_location(RoomType.HALL.value)
+    assert {loc.name.value for loc in hall.get_neighbors()} == {
+        "study-hall",
+        "hall-billiard_room",
+        "hall-lounge",
+    }
 
 
 @pytest.mark.parametrize(

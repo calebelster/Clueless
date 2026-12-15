@@ -16,14 +16,6 @@ from game.game_logic import (
 )
 
 
-def test_load_game_state():
-    pass
-
-
-def test_save_game_state():
-    pass
-
-
 @pytest.mark.parametrize(
     "data_dict",
     [
