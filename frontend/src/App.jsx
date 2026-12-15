@@ -382,19 +382,20 @@ export default function App() {
                 <h3>Choose a character</h3>
                 <div className="character-grid">
                   {CHARACTERS.map((name) => {
+                    const lowerName = name.toLowerCase();
                     const takenBy = Object.entries(game.players ?? {}).find(
-                      ([uid, player]) => player.characterId === name && uid !== playerId,
+                      ([uid, player]) => player.character?.name === lowerName && uid !== playerId,
                     );
 
                     return (
                       <button
                         key={name}
-                        className={myCharacter === name ? "character chosen" : "character"}
+                        className={myCharacter === lowerName ? "character chosen" : "character"}
                         disabled={!authenticated || Boolean(takenBy)}
                         onClick={() => selectCharacter(name)}
                       >
                         {name}
-                        {takenBy && <small> ({takenBy[1].displayName})</small>}
+                        {takenBy && <small> ({takenBy[1].display_name})</small>}
                       </button>
                     );
                   })}
@@ -404,8 +405,8 @@ export default function App() {
                 <ul className="player-list">
                   {Object.entries(game.players ?? {}).map(([uid, player]) => (
                     <li key={uid}>
-                      {player.displayName || uid}
-                      {player.characterId ? ` — ${player.characterId}` : ""}
+                      {player.display_name || uid}
+                      {player.character?.name ? ` - ${player.character.name}` : ""}
                       {uid === game.hostId ? " (host)" : ""}
                     </li>
                   ))}
