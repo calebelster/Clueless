@@ -53,6 +53,8 @@ function newId() {
 
 export default function App() {
   const clientRef = useRef(null);
+  // id of the game currently being played; updates from other games are ignored
+  const gameIdRef = useRef(null);
 
   const [connectionStatus, setConnectionStatus] = useState("disconnected");
   const [authenticated, setAuthenticated] = useState(false);
@@ -107,7 +109,12 @@ export default function App() {
         }
 
         if (message.type === "GAME_STATE_UPDATE") {
-          setGame(message.payload ?? null);
+          const gid = message.payload?.gameId ?? null;
+          // ignore updates from a game other than the one being played
+          if (!gameIdRef.current || gameIdRef.current === gid) {
+            gameIdRef.current = gid;
+            setGame(message.payload ?? null);
+          }
         }
 
         if (message.type === "EVENT_LOG_NOTIFICATION") {
@@ -222,6 +229,7 @@ export default function App() {
   }
 
   async function createGame() {
+    gameIdRef.current = null;
     await send("CREATE_GAME_REQ");
   }
 
@@ -233,6 +241,7 @@ export default function App() {
       return;
     }
 
+    gameIdRef.current = null;
     await send("JOIN_GAME_REQ", {
       gameId: id,
     });
@@ -338,7 +347,15 @@ export default function App() {
               {revealedCaseFile.weapon} in the {revealedCaseFile.room}.
             </p>
           )}
-          <button onClick={() => { setGame(null); setEvents([]); }}>Play again</button>
+          <button
+            onClick={() => {
+              gameIdRef.current = null;
+              setGame(null);
+              setEvents([]);
+            }}
+          >
+            Play again
+          </button>
         </section>
       )}
 
