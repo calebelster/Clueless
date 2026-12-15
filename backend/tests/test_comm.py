@@ -246,3 +246,35 @@ def test_duplicate_join_is_rejected_without_crashing(monkeypatch):
 
     clients.clear()
     connections.clear()
+
+
+def test_malformed_dispatch_result_is_contained(monkeypatch):
+    """
+    A dispatch result that is not a (state, notification) tuple is logged and
+    dropped instead of crashing the connection handler
+    """
+    clients.clear()
+    connections.clear()
+
+    sender = FakeWS()
+    clients.append(sender)
+
+    def fake_authenticate(message):
+        message = dict(message)
+        message["playerId"] = "p1"
+        message["displayName"] = "Host"
+        return message, None
+
+    def fake_dispatch(message):
+        # a bare dict, not the tuple contract
+        return {"type": "GAME_STATE_UPDATE", "payload": {}}
+
+    monkeypatch.setattr(auth, "authenticate", fake_authenticate)
+    monkeypatch.setattr(game_session, "dispatch", fake_dispatch)
+
+    # the guard contains the bad result: no exception, nothing sent
+    handle_message(sender, json.dumps({"type": "MOVE_REQ", "payload": {}}))
+    assert sender.sent == []
+
+    clients.clear()
+    connections.clear()
