@@ -45,8 +45,16 @@ function caseFileCards(caseFile) {
   };
 }
 
+// crypto.randomUUID needs a secure context; fall back so plain-HTTP LAN
+// deploys do not throw on every incoming message
+function newId() {
+  return crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 export default function App() {
   const clientRef = useRef(null);
+  // id of the game currently being played; updates from other games are ignored
+  const gameIdRef = useRef(null);
 
   const [connectionStatus, setConnectionStatus] = useState("disconnected");
   const [authenticated, setAuthenticated] = useState(false);
@@ -66,7 +74,7 @@ export default function App() {
 
   function addLog(direction, message) {
     const entry = {
-      id: crypto.randomUUID(),
+      id: newId(),
       time: new Date().toLocaleTimeString(),
       direction,
       message,
@@ -76,7 +84,7 @@ export default function App() {
   }
 
   function addToast(text) {
-    const id = crypto.randomUUID();
+    const id = newId();
     setToasts((current) => [...current, { id, text }]);
     // auto dismiss so the board stays readable
     setTimeout(() => {
@@ -101,14 +109,19 @@ export default function App() {
         }
 
         if (message.type === "GAME_STATE_UPDATE") {
-          setGame(message.payload ?? null);
+          const gid = message.payload?.gameId ?? null;
+          // ignore updates from a game other than the one being played
+          if (!gameIdRef.current || gameIdRef.current === gid) {
+            gameIdRef.current = gid;
+            setGame(message.payload ?? null);
+          }
         }
 
         if (message.type === "EVENT_LOG_NOTIFICATION") {
           const text = message.payload?.description ?? message.payload?.eventType;
           if (text) {
             setEvents((current) =>
-              [...current, { id: crypto.randomUUID(), time: new Date().toLocaleTimeString(), text }].slice(-100),
+              [...current, { id: newId(), time: new Date().toLocaleTimeString(), text }].slice(-100),
             );
           }
         }
@@ -164,6 +177,10 @@ export default function App() {
   const mustDisprove = Boolean(suggestion && status === "started" && disproveTurn === playerId);
 
   const canTakeTurn = isMyTurn && !suggestion && !myPlayer?.is_eliminated;
+  // the board is only interactive when this player can actually move:
+  // their turn, no active suggestion round, not eliminated, game running,
+  // and they have a character on the board
+  const canMove = canTakeTurn && !gameEnded && Boolean(myCharacter);
   const lastSuggestion = game?.lastSuggestion;
   const winner = game?.winnerId
     ? (game.players?.[game.winnerId]?.display_name ?? game.players?.[game.winnerId]?.displayName ?? game.winnerId)
@@ -212,6 +229,7 @@ export default function App() {
   }
 
   async function createGame() {
+    gameIdRef.current = null;
     await send("CREATE_GAME_REQ");
   }
 
@@ -223,6 +241,7 @@ export default function App() {
       return;
     }
 
+    gameIdRef.current = null;
     await send("JOIN_GAME_REQ", {
       gameId: id,
     });
@@ -284,7 +303,7 @@ export default function App() {
       await navigator.clipboard.writeText(game.gameId);
       addToast("Game ID copied.");
     } catch {
-      addToast("Copy failed — select the ID manually.");
+      addToast("Copy failed: select the ID manually.");
     }
   }
 
@@ -321,13 +340,22 @@ export default function App() {
       {gameEnded && (
         <section className="panel end-game">
           <h2>Game over</h2>
-          <p>{winner ? `${winner} wins!` : "No winner — every player was eliminated."}</p>
+          <p>{winner ? `${winner} wins!` : "No winner. Every player was eliminated."}</p>
           {revealedCaseFile && (
             <p>
               The Case File was {revealedCaseFile.character} with the{" "}
               {revealedCaseFile.weapon} in the {revealedCaseFile.room}.
             </p>
           )}
+          <button
+            onClick={() => {
+              gameIdRef.current = null;
+              setGame(null);
+              setEvents([]);
+            }}
+          >
+            Play again
+          </button>
         </section>
       )}
 
@@ -382,19 +410,20 @@ export default function App() {
                 <h3>Choose a character</h3>
                 <div className="character-grid">
                   {CHARACTERS.map((name) => {
+                    const lowerName = name.toLowerCase();
                     const takenBy = Object.entries(game.players ?? {}).find(
-                      ([uid, player]) => player.characterId === name && uid !== playerId,
+                      ([uid, player]) => player.character?.name === lowerName && uid !== playerId,
                     );
 
                     return (
                       <button
                         key={name}
-                        className={myCharacter === name ? "character chosen" : "character"}
+                        className={myCharacter === lowerName ? "character chosen" : "character"}
                         disabled={!authenticated || Boolean(takenBy)}
                         onClick={() => selectCharacter(name)}
                       >
                         {name}
-                        {takenBy && <small> ({takenBy[1].displayName})</small>}
+                        {takenBy && <small> ({takenBy[1].display_name})</small>}
                       </button>
                     );
                   })}
@@ -404,8 +433,8 @@ export default function App() {
                 <ul className="player-list">
                   {Object.entries(game.players ?? {}).map(([uid, player]) => (
                     <li key={uid}>
-                      {player.displayName || uid}
-                      {player.characterId ? ` — ${player.characterId}` : ""}
+                      {player.display_name || uid}
+                      {player.character?.name ? ` - ${player.character.name}` : ""}
                       {uid === game.hostId ? " (host)" : ""}
                     </li>
                   ))}
@@ -432,15 +461,15 @@ export default function App() {
             {gameEnded
               ? "Game over"
               : isMyTurn
-                ? "Your turn — move, suggest, accuse, or end turn"
+                ? "Your turn: move, suggest, accuse, or end turn"
                 : `Waiting for ${currentPlayer?.display_name ?? currentPlayer?.displayName ?? "another player"}`}
           </section>
 
           <Board
             boardLocations={boardLocations}
             myCharacter={myCharacter}
-            canAct={Boolean(myCharacter) && !gameEnded}
-            highlight={isMyTurn && !gameEnded}
+            canAct={canMove}
+            highlight={canMove}
             onMove={move}
           />
 

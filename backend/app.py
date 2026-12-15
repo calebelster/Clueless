@@ -8,7 +8,7 @@ from flask_sock import Sock
 from simple_websocket import ConnectionClosed
 
 from firebase_client import init_firebase
-from game.comm import clients, handle_message
+from game.comm import clients, handle_message, unregister
 
 logging.basicConfig(level=logging.INFO)
 
@@ -30,8 +30,7 @@ def ws(ws):
     except ConnectionClosed:
         pass  # client went away, expected
     finally:
-        if ws in clients:
-            clients.remove(ws)
+        unregister(ws)
 
 
 if __name__ == "__main__":

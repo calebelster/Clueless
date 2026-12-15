@@ -209,6 +209,10 @@ def handle_message(ws, raw: str):
 
     # Legacy contract: (state_message, notification). Kept until Game Session
     # moves to envelopes so nothing breaks mid-integration.
+    if not isinstance(result, tuple) or len(result) != 2:
+        logger.error("[COMM] dispatch returned a malformed result: %s", type(result).__name__)
+        return
+
     state_message, notification = result
 
     # Integrated GameSession updates contain private player-specific state.

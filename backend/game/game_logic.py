@@ -283,7 +283,7 @@ class Board:
     def get_location(self, location_id: str) -> Location | None:
         if location_id in RoomType:
             return self.rooms[RoomType(location_id)]
-        elif location_id in LocationType:
+        elif location_id in HallType:
             return self.hallways[HallType(location_id)]
         else:
             return None
@@ -594,8 +594,8 @@ class Game:
 
 
 def generate_location(location_str: str | None) -> Location:
-    if location_str is None:
-        raise ValueError("Invalid location string")
+    if not isinstance(location_str, str):
+        raise TypeError("Invalid location string")
     if location_str.lower() in HallType:
         return Location(LocationType.HALLWAY.value, location_str)
     elif location_str.lower() in RoomType:

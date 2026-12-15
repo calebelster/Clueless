@@ -335,6 +335,10 @@ def create_game(host_id, display_name):
     Create a new game session
     """
     game_id = "g-" + uuid.uuid4().hex[:8]
+    # regenerate on the rare collision so a new game never overwrites one that
+    # already exists
+    while db.load_game(game_id) is not None:
+        game_id = "g-" + uuid.uuid4().hex[:8]
 
     host = Player(host_id, display_name)
     game_state = Game(game_id, host)
@@ -374,34 +378,42 @@ def join_game(game_id, player_id, display_name):
     if game_id is None:
         return _rejected(ERROR_CODE.GAME_NOT_FOUND, f"game {game_id} not found"), None
 
+    # Validate the id and that the game exists before taking the lock
     game_state = _load_game(game_id)
     if game_state is None:
         if not game_id:
             game_id = UNKNOWN_GAME_ID
         return _rejected(ERROR_CODE.GAME_NOT_FOUND, f"game {game_id} not found"), None
 
-    # Cannot add players after game has started
-    if game_state.status == GameStatus.STARTED:
-        return _rejected(ERROR_CODE.GAME_ALREADY_STARTED, "Game has already started"), None
-    elif game_state.status == GameStatus.ENDED:
-        return _rejected(ERROR_CODE.GAME_ENDED, "Game has ended"), None
+    # Hold the game lock across load, mutate and save so a concurrent start
+    # cannot be rolled back by this stale write
+    with db.game_lock(game_id):
+        game_state = _load_game(game_id)
+        if game_state is None:
+            return _rejected(ERROR_CODE.GAME_NOT_FOUND, f"game {game_id} not found"), None
 
-    # Create player
-    player = Player(player_id, display_name)
+        # Cannot add players after game has started
+        if game_state.status == GameStatus.STARTED:
+            return _rejected(ERROR_CODE.GAME_ALREADY_STARTED, "Game has already started"), None
+        elif game_state.status == GameStatus.ENDED:
+            return _rejected(ERROR_CODE.GAME_ENDED, "Game has ended"), None
 
-    # A game can only have at most 6 players
-    if player_id not in game_state.players and len(game_state.players) >= MAX_PLAYERS:
-        return _rejected(ERROR_CODE.GAME_FULL, "Game has 6 players already"), None
+        # Create player
+        player = Player(player_id, display_name)
 
-    # Player already in game
-    if player_id in game_state.players:
-        # Do nothing? Throw Error
-        return _rejected(ERROR_CODE.ALREADY_JOINED, "Player has already joined game")
+        # A game can only have at most 6 players
+        if player_id not in game_state.players and len(game_state.players) >= MAX_PLAYERS:
+            return _rejected(ERROR_CODE.GAME_FULL, "Game has 6 players already"), None
 
-    # Add player
-    game_state.add_player(player)
+        # Player already in game
+        if player_id in game_state.players:
+            return _rejected(ERROR_CODE.ALREADY_JOINED, "Player has already joined game"), None
 
-    db.save_game(game_id, game_state)
+        # Add player
+        game_state.add_player(player)
+
+        db.save_game(game_id, game_state)
+
     db.save_player(player_id, display_name, game_id)
     logger.info(f"[GAME] {player_id} joined {game_id} ({len(game_state.players)} players)")
 
@@ -422,37 +434,51 @@ def select_character(player_id: str, character_id: str | None):
             game_id = UNKNOWN_GAME_ID
         return _rejected(ERROR_CODE.GAME_NOT_FOUND, f"game {game_id} not found"), None
 
-    # player_id is not in the game
-    if player_id not in game_state.players:
-        return _rejected(
-            ERROR_CODE.PLAYER_NOT_IN_GAME, f"player {player_id} is not in {game_id}"
-        ), None
-    # character is not one of the six available suspects
+    # Hold the game lock across load, mutate and save
+    with db.game_lock(game_id):
+        game_state = _load_game(game_id)
+        if game_state is None:
+            return _rejected(ERROR_CODE.GAME_NOT_FOUND, f"game {game_id} not found"), None
 
-    if character_id is None:
-        return _rejected(
-            ERROR_CODE.CHARACTER_UNKNOWN, "Character is not one of the six suspects"
-        ), None
+        # player_id is not in the game
+        if player_id not in game_state.players:
+            return _rejected(
+                ERROR_CODE.PLAYER_NOT_IN_GAME, f"player {player_id} is not in {game_id}"
+            ), None
 
-    try:
-        character = Character(character_id.lower())
-    except ValueError:
-        return _rejected(
-            ERROR_CODE.CHARACTER_UNKNOWN, "Character is not one of the six suspects"
-        ), None
+        # Characters can only be picked while the game is still in the lobby
+        if game_state.status == GameStatus.STARTED:
+            return _rejected(ERROR_CODE.GAME_ALREADY_STARTED, "Game has already started"), None
+        elif game_state.status == GameStatus.ENDED:
+            return _rejected(ERROR_CODE.GAME_ENDED, "Game has ended"), None
 
-    # Check if character is already chosen
-    for curr_player_id, player in game_state.players.items():
-        if (
-            curr_player_id != player_id
-            and player.character is not None
-            and player.character.name == character.name
-        ):
-            return _rejected(ERROR_CODE.CHARACTER_TAKEN, f"{character_id} is already taken"), None
+        # character is not one of the six available suspects
+        if not isinstance(character_id, str):
+            return _rejected(
+                ERROR_CODE.CHARACTER_UNKNOWN, "Character is not one of the six suspects"
+            ), None
 
-    game_state.players[player_id].set_character(character)
+        try:
+            character = Character(character_id.lower())
+        except ValueError:
+            return _rejected(
+                ERROR_CODE.CHARACTER_UNKNOWN, "Character is not one of the six suspects"
+            ), None
 
-    db.save_game(game_id, game_state)  # Store character
+        # Check if character is already chosen
+        for curr_player_id, player in game_state.players.items():
+            if (
+                curr_player_id != player_id
+                and player.character is not None
+                and player.character.name == character.name
+            ):
+                return _rejected(
+                    ERROR_CODE.CHARACTER_TAKEN, f"{character_id} is already taken"
+                ), None
+
+        game_state.players[player_id].set_character(character)
+
+        db.save_game(game_id, game_state)  # Store character
 
     logger.info(f"[GAME] {player_id} selected {character_id} in {game_id}")
 
@@ -470,39 +496,49 @@ def start_game(game_id, player_id):
         if not game_id:
             game_id = UNKNOWN_GAME_ID
         return _rejected(ERROR_CODE.GAME_NOT_FOUND, f"game {game_id} not found"), None
-    if player_id not in game_state.players:
-        return _rejected(
-            ERROR_CODE.PLAYER_NOT_IN_GAME, f"player {player_id} is not in {game_id}"
-        ), None
-    if player_id != game_state.host:
-        return _rejected(
-            ERROR_CODE.NOT_HOST, "Only the player who created the game can start it"
-        ), None
-    if game_state.status == GameStatus.STARTED:
-        return _rejected(ERROR_CODE.GAME_ALREADY_STARTED, "Game has already started"), None
-    if game_state.status == GameStatus.ENDED:
-        return _rejected(ERROR_CODE.GAME_ENDED, "Game has ended"), None
 
-    if len(game_state.players) < MIN_PLAYERS or len(game_state.players) > MAX_PLAYERS:
-        return _rejected(ERROR_CODE.PLAYER_COUNT, "Game needs 3 to 6 players"), None
-
-    has_scarlet = False
-
-    for player in game_state.players.values():
-        if player.character is None:
+    # Hold the game lock across load, mutate and save so a concurrent join
+    # cannot roll this start back
+    with db.game_lock(game_id):
+        game_state = _load_game(game_id)
+        if game_state is None:
+            return _rejected(ERROR_CODE.GAME_NOT_FOUND, f"game {game_id} not found"), None
+        if player_id not in game_state.players:
             return _rejected(
-                ERROR_CODE.MISSING_CHARACTER, "Every player must select a character"
+                ERROR_CODE.PLAYER_NOT_IN_GAME, f"player {player_id} is not in {game_id}"
             ), None
-        if player.character.name == CharType.MISS_SCARLET:
-            has_scarlet = True
+        if player_id != game_state.host:
+            return _rejected(
+                ERROR_CODE.NOT_HOST, "Only the player who created the game can start it"
+            ), None
+        if game_state.status == GameStatus.STARTED:
+            return _rejected(ERROR_CODE.GAME_ALREADY_STARTED, "Game has already started"), None
+        if game_state.status == GameStatus.ENDED:
+            return _rejected(ERROR_CODE.GAME_ENDED, "Game has ended"), None
 
-    if not has_scarlet:
-        return _rejected(ERROR_CODE.MISS_SCARLET_REQUIRED, "Miss Scarlet must be selected"), None
+        if len(game_state.players) < MIN_PLAYERS or len(game_state.players) > MAX_PLAYERS:
+            return _rejected(ERROR_CODE.PLAYER_COUNT, "Game needs 3 to 6 players"), None
 
-    # Set up the game
-    _setup_game(game_state)
-    # Save game to db
-    db.save_game(game_id, game_state)
+        has_scarlet = False
+
+        for player in game_state.players.values():
+            if player.character is None:
+                return _rejected(
+                    ERROR_CODE.MISSING_CHARACTER, "Every player must select a character"
+                ), None
+            if player.character.name == CharType.MISS_SCARLET:
+                has_scarlet = True
+
+        if not has_scarlet:
+            return _rejected(
+                ERROR_CODE.MISS_SCARLET_REQUIRED, "Miss Scarlet must be selected"
+            ), None
+
+        # Set up the game
+        _setup_game(game_state)
+        # Save game to db
+        db.save_game(game_id, game_state)
+
     logger.info(f"[GAME] {player_id} started {game_id}")
     return _saved(game_id, game_state, "GAME_STARTED", f"{game_id} started")
 
@@ -528,82 +564,92 @@ def handle_action(player_id, message):
         if not game_id:
             game_id = UNKNOWN_GAME_ID
         return _rejected(ERROR_CODE.GAME_NOT_FOUND, f"game {game_id} not found"), None
-    if player_id not in game_state.players:
-        return _rejected(
-            ERROR_CODE.PLAYER_NOT_IN_GAME, f"player {player_id} is not in {game_id}"
-        ), None
 
-    payload = message.get("payload")
-    if not isinstance(payload, dict):
-        payload = {}
+    # Hold the game lock across load, mutate and save so two players acting
+    # at once cannot overwrite each other's changes
+    with db.game_lock(game_id):
+        game_state = _load_game(game_id)
+        if game_state is None:
+            return _rejected(ERROR_CODE.GAME_NOT_FOUND, f"game {game_id} not found"), None
+        if player_id not in game_state.players:
+            return _rejected(
+                ERROR_CODE.PLAYER_NOT_IN_GAME, f"player {player_id} is not in {game_id}"
+            ), None
 
-    player = game_state.players[player_id]
-    logger.info(f"[GAME] Looked up {game_id} | {player_id} -> forward {msg_type} to Rules Engine")
+        payload = message.get("payload")
+        if not isinstance(payload, dict):
+            payload = {}
 
-    match msg_type:
-        case RequestType.MOVE_REQ:
-            try:
-                location = generate_location(payload.get("targetLocationId"))
-                accepted, reason = rules_engine.validate_move(game_state, player, location)
+        player = game_state.players[player_id]
+        logger.info(
+            f"[GAME] Looked up {game_id} | {player_id} -> forward {msg_type} to Rules Engine"
+        )
+
+        match msg_type:
+            case RequestType.MOVE_REQ:
+                try:
+                    location = generate_location(payload.get("targetLocationId"))
+                    accepted, reason = rules_engine.validate_move(game_state, player, location)
+                    if accepted:
+                        rules_engine.perform_move(game_state, player, location)
+                except (ValueError, TypeError):
+                    accepted = False
+                    reason = Reason.INVALID_LOCATION
+            case RequestType.SUGGEST_REQ:
+                try:
+                    character = _request_card(
+                        CardType.CHARACTER, payload.get("character", payload.get("suspect"))
+                    )
+                    weapon = _request_card(CardType.WEAPON, payload.get("weapon"))
+                    accepted, reason = rules_engine.perform_suggest(
+                        game_state, player, character, weapon
+                    )
+                except (ValueError, TypeError):
+                    accepted = False
+                    reason = Reason.INVALID_CARD
+            case RequestType.DISPROVE_REQ:
+                try:
+                    if "card" not in payload and "selectedCardId" not in payload:
+                        raise ValueError("Missing disproval card")
+                    selected = payload.get("card", payload.get("selectedCardId"))
+                    if isinstance(selected, dict):
+                        card = Card.from_dict(selected)
+                    elif isinstance(selected, str):
+                        card = generate_card(selected.strip().lower())
+                    elif selected is None:
+                        card = None
+                    else:
+                        raise ValueError("Invalid disproval card")
+                    accepted, reason = rules_engine.perform_disprove(game_state, player, card)
+                except (ValueError, KeyError, TypeError):
+                    accepted = False
+                    reason = Reason.INVALID_CARD
+            case RequestType.ACCUSE_REQ:
+                try:
+                    weapon = _request_card(CardType.WEAPON, payload.get("weapon"))
+                    room = _request_card(CardType.ROOM, payload.get("room"))
+                    character = _request_card(
+                        CardType.CHARACTER, payload.get("character", payload.get("suspect"))
+                    )
+                    accepted, reason = rules_engine.perform_accuse(
+                        game_state, player, weapon, room, character
+                    )
+                except (ValueError, TypeError):
+                    accepted = False
+                    reason = Reason.INVALID_CARD
+            case RequestType.END_TURN_REQ:
+                accepted, reason = rules_engine.validate_end_turn(game_state, player)
                 if accepted:
-                    rules_engine.perform_move(game_state, player, location)
-            except ValueError:
+                    rules_engine.perform_end_turn(game_state, player)
+            case _:
                 accepted = False
-                reason = Reason.INVALID_LOCATION
-        case RequestType.SUGGEST_REQ:
-            try:
-                character = _request_card(
-                    CardType.CHARACTER, payload.get("character", payload.get("suspect"))
-                )
-                weapon = _request_card(CardType.WEAPON, payload.get("weapon"))
-                accepted, reason = rules_engine.perform_suggest(
-                    game_state, player, character, weapon
-                )
-            except (ValueError, TypeError):
-                accepted = False
-                reason = Reason.INVALID_CARD
-        case RequestType.DISPROVE_REQ:
-            try:
-                if "card" not in payload and "selectedCardId" not in payload:
-                    raise ValueError("Missing disproval card")
-                selected = payload.get("card", payload.get("selectedCardId"))
-                if isinstance(selected, dict):
-                    card = Card.from_dict(selected)
-                elif isinstance(selected, str):
-                    card = generate_card(selected.strip().lower())
-                elif selected is None:
-                    card = None
-                else:
-                    raise ValueError("Invalid disproval card")
-                accepted, reason = rules_engine.perform_disprove(game_state, player, card)
-            except (ValueError, KeyError, TypeError):
-                accepted = False
-                reason = Reason.INVALID_CARD
-        case RequestType.ACCUSE_REQ:
-            try:
-                weapon = _request_card(CardType.WEAPON, payload.get("weapon"))
-                room = _request_card(CardType.ROOM, payload.get("room"))
-                character = _request_card(
-                    CardType.CHARACTER, payload.get("character", payload.get("suspect"))
-                )
-                accepted, reason = rules_engine.perform_accuse(
-                    game_state, player, weapon, room, character
-                )
-            except (ValueError, TypeError):
-                accepted = False
-                reason = Reason.INVALID_CARD
-        case RequestType.END_TURN_REQ:
-            accepted, reason = rules_engine.validate_end_turn(game_state, player)
-            if accepted:
-                rules_engine.perform_end_turn(game_state, player)
-        case _:
-            accepted = False
-            reason = ERROR_CODE.INVALID_MESSAGE_TYPE
+                reason = ERROR_CODE.INVALID_MESSAGE_TYPE
 
-    if not accepted:
-        error_msg = reason or "Action rejected by rule engine"
-        return _rejected("ILLEGAL_ACTION", error_msg), None
+        if not accepted:
+            error_msg = reason or "Action rejected by rule engine"
+            return _rejected("ILLEGAL_ACTION", error_msg), None
 
-    # Save game to db
-    db.save_game(game_id, game_state)
+        # Save game to db
+        db.save_game(game_id, game_state)
+
     return _saved(game_id, game_state, msg_type, f"{player_id} sent {msg_type}")
