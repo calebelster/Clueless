@@ -594,8 +594,8 @@ class Game:
 
 
 def generate_location(location_str: str | None) -> Location:
-    if location_str is None:
-        raise ValueError("Invalid location string")
+    if not isinstance(location_str, str):
+        raise TypeError("Invalid location string")
     if location_str.lower() in HallType:
         return Location(LocationType.HALLWAY.value, location_str)
     elif location_str.lower() in RoomType:

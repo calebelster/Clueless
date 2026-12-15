@@ -150,6 +150,36 @@ def test_reject_double_join():
     assert state_message["payload"]["errorCode"] == ERROR_CODE.ALREADY_JOINED
 
 
+def test_reject_non_string_character():
+    """
+    A non-string characterId is rejected, not raised as an AttributeError
+    """
+    game_session.dispatch(_msg("CREATE_GAME_REQ"))
+
+    for bad in (42, [], {}, True):
+        state_message, notification = game_session.dispatch(
+            _msg("SELECT_CHAR_REQ", "p1", "Host", characterId=bad)
+        )
+        assert notification is None
+        assert state_message["type"] == "ACTION_REJECTED"
+        assert state_message["payload"]["errorCode"] == ERROR_CODE.CHARACTER_UNKNOWN
+
+
+def test_reject_non_string_location():
+    """
+    A non-string targetLocationId is rejected, not raised as an AttributeError
+    """
+    game_session.dispatch(_msg("CREATE_GAME_REQ"))
+
+    for bad in (42, [], {}, True, 3.5):
+        state_message, notification = game_session.dispatch(
+            _msg("MOVE_REQ", "p1", "Host", targetLocationId=bad)
+        )
+        assert notification is None
+        assert state_message["type"] == "ACTION_REJECTED"
+        assert state_message["payload"]["errorCode"] == "ILLEGAL_ACTION"
+
+
 def test_reject_player_not_joined():
     """
     Check that player that is not in game cannot start a game and gets the appropirate error message

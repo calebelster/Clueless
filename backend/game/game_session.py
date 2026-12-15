@@ -428,7 +428,7 @@ def select_character(player_id: str, character_id: str | None):
         ), None
     # character is not one of the six available suspects
 
-    if character_id is None:
+    if not isinstance(character_id, str):
         return _rejected(
             ERROR_CODE.CHARACTER_UNKNOWN, "Character is not one of the six suspects"
         ), None
@@ -546,7 +546,7 @@ def handle_action(player_id, message):
                 accepted, reason = rules_engine.validate_move(game_state, player, location)
                 if accepted:
                     rules_engine.perform_move(game_state, player, location)
-            except ValueError:
+            except (ValueError, TypeError):
                 accepted = False
                 reason = Reason.INVALID_LOCATION
         case RequestType.SUGGEST_REQ:
