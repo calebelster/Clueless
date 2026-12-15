@@ -3,7 +3,7 @@
 import json
 
 from game import auth, game_session
-from game.comm import clients, handle_message
+from game.comm import clients, connections, handle_message
 
 
 class FakeWS:
@@ -199,3 +199,50 @@ def test_authentication_failure_is_private(monkeypatch):
     response = json.loads(sender.sent[0])
 
     assert response["type"] == "ACTION_REJECTED"
+
+
+def test_duplicate_join_is_rejected_without_crashing(monkeypatch):
+    """
+    Real dispatch through handle_message: a double JOIN_GAME_REQ gets a
+    private rejection and the connection stays alive
+    """
+    clients.clear()
+    connections.clear()
+
+    sender = FakeWS()
+    clients.append(sender)
+
+    def fake_authenticate(message):
+        message = dict(message)
+        message["playerId"] = "p1"
+        message["displayName"] = "Host"
+        return message, None
+
+    monkeypatch.setattr(auth, "authenticate", fake_authenticate)
+
+    handle_message(sender, json.dumps({"type": "CREATE_GAME_REQ", "payload": {}}))
+    game_id = None
+    for raw in sender.sent:
+        m = json.loads(raw)
+        if m["type"] == "GAME_STATE_UPDATE":
+            game_id = m["payload"]["gameId"]
+    assert game_id
+
+    join = json.dumps({"type": "JOIN_GAME_REQ", "payload": {"gameId": game_id}})
+    handle_message(sender, join)
+    handle_message(sender, join)
+
+    rejected = json.loads(sender.sent[-1])
+    assert rejected["type"] == "ACTION_REJECTED"
+    assert rejected["payload"]["errorCode"] == "ALREADY_JOINED"
+
+    # A later request still works: the socket was not torn down
+    handle_message(
+        sender,
+        json.dumps({"type": "SELECT_CHAR_REQ", "payload": {"characterId": "Miss Scarlet"}}),
+    )
+    types = [json.loads(m)["type"] for m in sender.sent]
+    assert types.count("GAME_STATE_UPDATE") == 2
+
+    clients.clear()
+    connections.clear()

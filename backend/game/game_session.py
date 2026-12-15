@@ -395,8 +395,7 @@ def join_game(game_id, player_id, display_name):
 
     # Player already in game
     if player_id in game_state.players:
-        # Do nothing? Throw Error
-        return _rejected(ERROR_CODE.ALREADY_JOINED, "Player has already joined game")
+        return _rejected(ERROR_CODE.ALREADY_JOINED, "Player has already joined game"), None
 
     # Add player
     game_state.add_player(player)

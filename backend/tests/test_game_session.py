@@ -134,6 +134,22 @@ def test_reject_not_exist_game():
     assert "not found" in state_message["payload"]["reason"]
 
 
+def test_reject_double_join():
+    """
+    A second JOIN_GAME_REQ from the same player is rejected as a clean tuple
+    """
+    state_message, _notification = game_session.dispatch(_msg("CREATE_GAME_REQ"))
+    game_id = state_message["payload"]["gameId"]
+    game_session.dispatch(_msg("JOIN_GAME_REQ", "p2", "Quinton", gameId=game_id))
+
+    state_message, notification = game_session.dispatch(
+        _msg("JOIN_GAME_REQ", "p2", "Quinton", gameId=game_id)
+    )
+    assert notification is None
+    assert state_message["type"] == "ACTION_REJECTED"
+    assert state_message["payload"]["errorCode"] == ERROR_CODE.ALREADY_JOINED
+
+
 def test_reject_player_not_joined():
     """
     Check that player that is not in game cannot start a game and gets the appropirate error message
