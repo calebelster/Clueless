@@ -63,7 +63,8 @@ class Reason:
     ALREADY_IN_LOCATION = "Player is already in target location"
     HALLWAY_OCCUPIED = "Hallway is occupied"
     MOVE_DURING_SUGGEST = "Player cannot move during active suggestion"
-    SUGGESTED_THIS_LOC = "Player has already made a suggestion this turn"
+    SUGGESTED_THIS_LOC = "Player has already suggested in this location"
+    SUGGESTED_THIS_TURN = "Player has already suggested this turn"
     SUGGEST_IN_HALLWAY = "Player cannot suggest in hallway"
     SUGGEST_DURING_SUGGEST = "Player cannot suggest during an active suggestion round"
     DISPROVE_DURING_NOT_SUGGEST = "Player cannot disprove outside of an active suggestion round"
@@ -180,6 +181,14 @@ class RulesEngine:
         # If player has already suggested in this location without moving
         if curr_player.character.suggested_in_curr_loc:
             return False, Reason.SUGGESTED_THIS_LOC
+
+        # One suggestion per turn: last_suggestion is cleared when the turn
+        # advances, so it only names the suggester if they went this turn
+        if (
+            game.last_suggestion is not None
+            and game.last_suggestion.suggester == curr_player.player_id
+        ):
+            return False, Reason.SUGGESTED_THIS_TURN
 
         # If player is in a hallway
         if curr_player.character.get_location().location_type == LocationType.HALLWAY:

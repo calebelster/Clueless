@@ -43,6 +43,24 @@ def _started_game():
     return game_id
 
 
+def _resolve_suggestion_round(game_id):
+    """
+    Walk the disprove round to completion; each prompted player shows a
+    matching card if they hold one, otherwise passes
+    """
+    for _ in range(10):
+        g = Game.from_dict(db.load_game(game_id))
+        if not g.suggestion_round:
+            break
+        dtp = g.turn_order[g.disprove_turn_index]
+        sugg = g.current_suggestion
+        hand = list(g.players[dtp].hand)
+        match = next((c for c in hand if c in (sugg.weapon, sugg.room, sugg.character)), None)
+        game_session.dispatch(
+            _msg("DISPROVE_REQ", dtp, dtp, card=match.to_dict() if match else None)
+        )
+
+
 def test_full_game(monkeypatch):
     """
     walks theough the entire game
@@ -338,3 +356,35 @@ def test_join_during_start_does_not_rollback(monkeypatch):
     saved = db.load_game(game_id)
     assert saved["status"] == GameStatus.LOBBY.value
     assert len(saved["players"]) == 4
+
+
+def test_one_suggestion_per_turn():
+    """
+    A player may suggest only once per turn. Moving through a secret passage
+    in between does not unlock a second suggestion in the same turn
+    """
+    game_id = _started_game()
+
+    # Turn 1: p1 (Scarlet) moves into the lounge and ends the turn
+    game_session.dispatch(_msg("MOVE_REQ", "p1", "Host", targetLocationId="lounge"))
+    game_session.dispatch(_msg("END_TURN_REQ", "p1", "Host"))
+    game_session.dispatch(_msg("END_TURN_REQ", "p3", "Caleb"))
+    game_session.dispatch(_msg("END_TURN_REQ", "p2", "Quinton"))
+
+    # Turn 2: p1 is in the lounge, suggests, and the round resolves
+    game_session.dispatch(_msg("SUGGEST_REQ", "p1", "Host", character="Mrs. White", weapon="Rope"))
+    _resolve_suggestion_round(game_id)
+
+    # p1 takes a secret passage to the conservatory, which is a legal move
+    move_state, _ = game_session.dispatch(
+        _msg("MOVE_REQ", "p1", "Host", targetLocationId="conservatory")
+    )
+    assert move_state["type"] == "GAME_STATE_UPDATE"
+
+    # A second suggestion in the same turn is rejected
+    state_message, _ = game_session.dispatch(
+        _msg("SUGGEST_REQ", "p1", "Host", character="Professor Plum", weapon="Knife")
+    )
+    assert state_message["type"] == "ACTION_REJECTED"
+    assert state_message["payload"]["errorCode"] == "ILLEGAL_ACTION"
+    assert "suggested this turn" in state_message["payload"]["reason"]
