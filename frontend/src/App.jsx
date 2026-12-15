@@ -164,6 +164,10 @@ export default function App() {
   const mustDisprove = Boolean(suggestion && status === "started" && disproveTurn === playerId);
 
   const canTakeTurn = isMyTurn && !suggestion && !myPlayer?.is_eliminated;
+  // the board is only interactive when this player can actually move:
+  // their turn, no active suggestion round, not eliminated, game running,
+  // and they have a character on the board
+  const canMove = canTakeTurn && !gameEnded && Boolean(myCharacter);
   const lastSuggestion = game?.lastSuggestion;
   const winner = game?.winnerId
     ? (game.players?.[game.winnerId]?.display_name ?? game.players?.[game.winnerId]?.displayName ?? game.winnerId)
@@ -440,8 +444,8 @@ export default function App() {
           <Board
             boardLocations={boardLocations}
             myCharacter={myCharacter}
-            canAct={Boolean(myCharacter) && !gameEnded}
-            highlight={isMyTurn && !gameEnded}
+            canAct={canMove}
+            highlight={canMove}
             onMove={move}
           />
 
