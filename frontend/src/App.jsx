@@ -303,7 +303,7 @@ export default function App() {
       await navigator.clipboard.writeText(game.gameId);
       addToast("Game ID copied.");
     } catch {
-      addToast("Copy failed — select the ID manually.");
+      addToast("Copy failed: select the ID manually.");
     }
   }
 
@@ -461,7 +461,7 @@ export default function App() {
             {gameEnded
               ? "Game over"
               : isMyTurn
-                ? "Your turn — move, suggest, accuse, or end turn"
+                ? "Your turn: move, suggest, accuse, or end turn"
                 : `Waiting for ${currentPlayer?.display_name ?? currentPlayer?.displayName ?? "another player"}`}
           </section>
 
