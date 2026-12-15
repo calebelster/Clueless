@@ -204,5 +204,7 @@ def test_legacy_tuple_broadcast_strips_hands_and_case_file(monkeypatch):
 def test_disconnect_unregisters_socket():
     ws = FakeWS()
     comm.register("alice", ws)
+    comm.clients.append(ws)
     comm.unregister(ws)
     assert "alice" not in comm.connections
+    assert ws not in comm.clients
