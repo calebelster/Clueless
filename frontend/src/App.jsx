@@ -325,13 +325,14 @@ export default function App() {
       {gameEnded && (
         <section className="panel end-game">
           <h2>Game over</h2>
-          <p>{winner ? `${winner} wins!` : "No winner — every player was eliminated."}</p>
+          <p>{winner ? `${winner} wins!` : "No winner. Every player was eliminated."}</p>
           {revealedCaseFile && (
             <p>
               The Case File was {revealedCaseFile.character} with the{" "}
               {revealedCaseFile.weapon} in the {revealedCaseFile.room}.
             </p>
           )}
+          <button onClick={() => { setGame(null); setEvents([]); }}>Play again</button>
         </section>
       )}
 
