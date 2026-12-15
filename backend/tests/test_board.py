@@ -89,3 +89,28 @@ def test_board_hallway_occcupied(location_name):
     assert board.is_hallway_occupied(location, [character1])
     assert not board.is_hallway_occupied(location, [character2])
     assert board.is_hallway_occupied(location, [character1, character2])
+
+
+@pytest.mark.parametrize("room", list(RoomType))
+def test_get_location_room(room):
+    board = Board()
+    loc = board.get_location(room.value)
+    assert loc is not None
+    assert loc.location_type == LocationType.ROOM
+    assert loc.name == room
+
+
+@pytest.mark.parametrize("hallway", list(HallType))
+def test_get_location_hallway(hallway):
+    board = Board()
+    loc = board.get_location(hallway.value)
+    assert loc is not None
+    assert loc.location_type == LocationType.HALLWAY
+    assert loc.name == hallway
+
+
+@pytest.mark.parametrize("bad_id", ["nowhere", "room", ""])
+def test_get_location_unknown(bad_id):
+    # "room" is a LocationType value, not a place id; it must not crash
+    board = Board()
+    assert board.get_location(bad_id) is None

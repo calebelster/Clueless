@@ -283,7 +283,7 @@ class Board:
     def get_location(self, location_id: str) -> Location | None:
         if location_id in RoomType:
             return self.rooms[RoomType(location_id)]
-        elif location_id in LocationType:
+        elif location_id in HallType:
             return self.hallways[HallType(location_id)]
         else:
             return None
